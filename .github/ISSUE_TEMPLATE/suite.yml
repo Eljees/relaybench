@@ -1,0 +1,30 @@
+name: Propose a new RelayBench multi-stage suite
+description: Contribute a deterministic multi-stage coding handoff suite with oracle + saboteur controls
+title: "[Suite]: "
+labels: ["suite", "triage"]
+body:
+  - type: input
+    id: slug
+    attributes:
+      label: Suite slug
+      placeholder: e.g. distributed-wal-compaction-relay
+    validations:
+      required: true
+  - type: textarea
+    id: stages
+    attributes:
+      label: Stage progression (3+ shifts)
+      description: Describe Stage 01 (build), Stage 02 (requirement pivot / injection), and Stage 03 (incident / regression closer).
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Verification checklist
+      options:
+        - label: Generated or validated with `relaybench verify --suite <dir>` (all 9 phases green)
+          required: true
+        - label: Includes both `crucible/valid/` (score 1.0) and `crucible/invalid/` (score < 1.0) controls
+          required: true
+        - label: Zero proprietary code, secrets, or external network dependencies
+          required: true

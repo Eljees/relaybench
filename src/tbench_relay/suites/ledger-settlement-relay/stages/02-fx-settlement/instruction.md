@@ -1,0 +1,1 @@
+Implement `settle_fx_batch(ledger, settlements, rates, closed_periods)` in `fx_settlement.py` posting T+1 FX gain/loss to `4910` using `Decimal` `ROUND_HALF_EVEN` while skipping closed periods.

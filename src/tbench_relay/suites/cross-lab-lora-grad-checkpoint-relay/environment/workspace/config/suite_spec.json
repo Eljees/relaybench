@@ -1,0 +1,7 @@
+{
+  "in_features": 4,
+  "out_features": 3,
+  "rank": 2,
+  "alpha": 4.0,
+  "ignore_index": -100
+}

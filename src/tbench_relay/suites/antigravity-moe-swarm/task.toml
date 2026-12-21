@@ -1,0 +1,58 @@
+schema_version = "relay-0.1"
+
+[task]
+name = "tbench-relay/antigravity-moe-swarm-kernel-relay"
+domain = "Applied ML & Agent Research"
+ecosystem_focus = "Antigravity"
+description = "3-stage Antigravity Swarm Relay: deterministic MoE Top-K router -> Expert-Parallel all-to-all fan-out -> hot-expert FP8 burst mitigation."
+
+[verifier]
+timeout_sec = 240.0
+environment_mode = "separate"
+network_mode = "no-network"
+
+[environment]
+cpus = 2
+memory_mb = 2048
+storage_mb = 2048
+network_mode = "no-network"
+protected_globs = ["config/router_spec.json"]
+
+[relay]
+topology = "swarm_fanout"
+cli_harnesses = ["agy-cli"]
+handoff_path = "HANDOFF.md"
+handoff_max_bytes = 16384
+min_stage_ablation_drop = 0.25
+regrade_max_diff = 0.0
+default_chain = ["google/gemini-2.5-pro", "deepseek/deepseek-v3.2", "openai/gpt-5.4"]
+
+[[relay.stages]]
+id = "01-architect"
+kind = "build"
+role = "coordinator"
+timeout_sec = 300
+instruction = "stages/01-architect/instruction.md"
+solution = "stages/01-architect/solution/solve.py"
+verifier = "stages/01-architect/tests/test_stage_01.py"
+
+[[relay.stages]]
+id = "02-parallel-workers"
+kind = "swarm-fanout"
+role = "workers"
+parallel_workers = 2
+timeout_sec = 300
+inject_dir = "stages/02-parallel-workers/inject"
+instruction = "stages/02-parallel-workers/instruction.md"
+solution = "stages/02-parallel-workers/solution/solve.py"
+verifier = "stages/02-parallel-workers/tests/test_stage_02.py"
+
+[[relay.stages]]
+id = "03-incident-closer"
+kind = "incident"
+role = "merger"
+timeout_sec = 300
+inject_dir = "stages/03-incident-closer/inject"
+instruction = "stages/03-incident-closer/instruction.md"
+solution = "stages/03-incident-closer/solution/solve.py"
+verifier = "stages/03-incident-closer/tests/test_stage_03.py"

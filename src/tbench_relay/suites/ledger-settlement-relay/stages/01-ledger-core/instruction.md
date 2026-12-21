@@ -1,0 +1,1 @@
+Implement `DoubleEntryLedger` in `ledger_engine.py` supporting balanced integer minor-unit `post_entry(idempotency_key, period, lines)` and `trial_balance()`.

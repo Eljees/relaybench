@@ -1,0 +1,11 @@
+{
+  "init_scale": 1024.0,
+  "growth_interval": 2,
+  "lr": 0.05,
+  "scaled_grad_norms": [
+    128.0,
+    "inf",
+    64.0,
+    64.0
+  ]
+}

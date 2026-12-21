@@ -1,0 +1,1 @@
+Implement `recover_torn_wal(ledger, wal_frames, closed_periods)` in `wal_recovery.py` replaying committed frames on open periods, quarantining torn frames, and excluding `dry_run_shadow` frames from quarantine reports.

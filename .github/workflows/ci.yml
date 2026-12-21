@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and dev dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Strict syntax check
+        run: python -W error::SyntaxWarning -m compileall -q src tests
+      - name: Run pytest
+        run: pytest -v -p no:cacheprovider
+      - name: Verify packaged wheel outside repository root
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build --wheel --outdir /tmp/relay-dist
+          python -m venv /tmp/relay-iso
+          if [ -x /tmp/relay-iso/bin/python ]; then
+            ISO_PY=/tmp/relay-iso/bin/python
+            ISO_CLI=/tmp/relay-iso/bin/relaybench
+          else
+            ISO_PY=/tmp/relay-iso/Scripts/python.exe
+            ISO_CLI=/tmp/relay-iso/Scripts/relaybench.exe
+          fi
+          "$ISO_PY" -m pip install /tmp/relay-dist/*.whl
+          cd /tmp
+          "$ISO_CLI" suites
+          "$ISO_CLI" models --open-weights
+          "$ISO_CLI" handoff score demo:handoff --explain
+          "$ISO_CLI" verify --all
+          "$ISO_CLI" report demo:candidate --base demo:base --format html --out /tmp/relay-diff.html

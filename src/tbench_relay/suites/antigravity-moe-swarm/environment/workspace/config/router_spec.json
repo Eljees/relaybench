@@ -1,0 +1,6 @@
+{
+  "num_experts": 8,
+  "top_k": 2,
+  "capacity_factor": 1.25,
+  "tie_break": "lowest_expert_id"
+}

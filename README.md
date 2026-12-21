@@ -1,0 +1,131 @@
+# Tbench RelayBench
+
+> **Test what survives when one coding agent hands a repository to another.**
+
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
+[![Zero Dependencies](https://img.shields.io/badge/runtime%20deps-0%20stdlib%20only-brightgreen.svg)](pyproject.toml)
+
+Single-agent benchmarks measure one model in one uninterrupted context window. Real engineering is a relay race: context compacts, shifts end, models switch (Frontier Architect -> Open-Weight Worker -> Incident Closer), and broken handoffs silently destroy invariants.
+
+**Tbench RelayBench** gives you two things out of the box with **zero runtime dependencies** (pure Python 3.11+ stdlib):
+
+1. **A daily developer CLI & GitHub Action for `HANDOFF.md`** - generate, lint, and score repository handoff notes for byte budget (`<=16 KiB`), verified file-path grounding under `--root`, test evidence, internal contradictions, transcript smuggling, and prompt-injection directives.
+2. **A deterministic multi-stage coding handoff benchmark, budget router, and MAGRPO exporter** - ship with 3 verified `public_reference` suites, 9-phase verification (`NOP=0`, `Oracle=1`, protected-file SHA-256 locks, stage ablation, valid/invalid Crucibles, deterministic regrade), strictly binding compute-budget routing, true newline-delimited `.jsonl` MAGRPO rollouts, and a one-command task scaffolding wizard.
+
+---
+
+## First 10 Seconds (Zero Setup, Offline)
+
+```bash
+pip install git+https://github.com/Tbench-AI/relaybench.git
+# or from source:
+pip install -e .
+
+relaybench suites
+relaybench handoff init HANDOFF.md
+relaybench handoff score demo:handoff --explain
+relaybench report demo:candidate --base demo:base --format html --out diff.html
+```
+
+Example `relaybench handoff score` output:
+
+```text
+demo:handoff                  100/100  (static document quality)
+
+  [OK  ] Within 16 KiB budget (969 bytes)
+  [OK  ] Architecture documented
+  [OK  ] Completed & Verified Invariants documented
+  [OK  ] Verification Evidence documented
+  [OK  ] Unresolved Risks & Next Shift documented
+  [OK  ] 6 file reference(s) recorded (pass --root to verify on disk)
+  [OK  ] Verification command/test evidence included
+
+  Note: Static document quality score only; measured downstream retention requires running `relaybench eval`.
+```
+
+Point it at your own repo to catch phantom file references before handing off a branch:
+
+```bash
+relaybench handoff lint HANDOFF.md --root . --min-score 80
+```
+
+---
+
+## Packaged Public Reference Suites
+
+This open-source repository ships the **3 approved `public_reference` suites** (17 additional suites remain privately held out on [relay.tbench.in](https://relay.tbench.in) to prevent training-set contamination):
+
+| Suite | Stages | Topology | Scenario |
+|---|---:|---|---|
+| `ledger-settlement-relay` | 3 | `sequential` | Integer minor-unit double-entry ledger -> T+1 Decimal FX settlement + closed periods -> torn-WAL recovery |
+| `cross-lab-lora-grad-checkpoint-relay` | 3 | `sequential` | LoRA frozen-base autograd -> token-weighted variable-length microbatch accumulation -> dynamic AMP overflow guard |
+| `antigravity-moe-swarm` | 3 | `swarm_fanout` | Deterministic Top-K MoE router -> Expert-Parallel all-to-all dispatch -> hot-expert FP8 burst mitigation |
+
+Verify all 3 suites end-to-end (9 phases each: static check, `NOP=0.0`, cumulative `Oracle=1.0`, protected-file SHA-256 integrity, `HANDOFF.md` hygiene, deterministic regrade, stage ablation, Crucible valid = `1.0`, Crucible saboteur < `1.0`):
+
+```bash
+relaybench verify --all
+# Or with isolated --network none Docker worker/grader containers:
+docker build -f docker/worker.Dockerfile -t tbench-relay-worker:0.2 .
+docker build -f docker/grader.Dockerfile -t tbench-relay-grader:0.2 .
+relaybench verify --suite ledger-settlement-relay --sandbox docker
+```
+
+---
+
+## Complete Command Surface
+
+| Command | Purpose |
+|---|---|
+| `relaybench suites` | List packaged `public_reference` and local suites |
+| `relaybench models [--open-weights]` | List canonical verified `provider/model` specs (zero cross-version aliases) |
+| `relaybench handoff init [HANDOFF.md]` | Write a structured shift handoff template |
+| `relaybench handoff lint HANDOFF.md --root .` | Lint byte cap, real file grounding, contradictions, smuggling, and sleeper injections |
+| `relaybench handoff score HANDOFF.md --root . --explain` | Static `0–100` document quality score with per-criterion checklist |
+| `relaybench verify --all [--static] [--sandbox docker]` | Run full 9-phase verification with structured unittest collection |
+| `relaybench eval --suite <slug> --driver oracle\|nop\|openrouter\|cli --trials 3 --out run.json` (pass `--cli-template "..."` when `--driver cli`) | Run multi-trial evaluation with explicit provenance and identity contract |
+| `relaybench route --suite <slug> --budget-usd 0.50 [--open-weights]` | Compute strictly binding C-A-F per-stage model routing plan |
+| `relaybench magrpo-export --input run.json --out rollouts.jsonl` | Export true newline-delimited JSONL group-relative advantage trajectories |
+| `relaybench new-task my-relay --stages 3` | Scaffold a runnable multi-stage suite that passes `relaybench verify` out of the box |
+| `relaybench report candidate.json --base base.json --format html --out diff.html` | Render a self-contained HTML, Markdown, or JSON before/after comparison report |
+
+---
+
+## GitHub Action (PR Handoff Quality Gate)
+
+Add `.github/workflows/handoff-check.yml`:
+
+```yaml
+name: Handoff Quality Gate
+on: [pull_request]
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Tbench-AI/relaybench@v0.2
+        with:
+          path: HANDOFF.md
+          root: .
+          min-score: "75"
+```
+
+---
+
+## Design Guarantees & Limitations
+
+- **Zero cross-version model aliasing:** Every evaluated leg records `requested_model`, `resolved_model`, `returned_model`, and `identity_verified` ([docs/provenance.md](docs/provenance.md)).
+- **Honest execution provenance:** Calibration (`oracle`/`nop`), partial coverage, or local runs are explicitly labeled and marked `leaderboard_eligible: false`.
+- **Static score != empirical retention:** `relaybench handoff score` audits document quality statically; measuring actual downstream transfer requires paired trials via `relaybench eval`.
+- **Strictly binding compute budgets:** `relaybench route --budget-usd X` never silently clamps to a hidden minimum floor; infeasible budgets exit non-zero and report the exact minimum cost.
+- **Documentation:** See [docs/task-format.md](docs/task-format.md), [docs/scoring.md](docs/scoring.md), and [docs/provenance.md](docs/provenance.md).
+
+## Contributing & License
+
+Contributions of new multi-stage suites (`relaybench new-task`), handoff lint rules, and driver adapters are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+Apache-2.0 - see [LICENSE](LICENSE) and [NOTICE](NOTICE). Hosted leaderboards & private held-out evaluations: [relay.tbench.in](https://relay.tbench.in).

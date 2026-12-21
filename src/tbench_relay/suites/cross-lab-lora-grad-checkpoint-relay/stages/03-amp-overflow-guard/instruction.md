@@ -1,0 +1,1 @@
+Implement `DynamicLossScaler` in `amp_loss_scaler.py` handling `Inf`/`NaN` scaled gradients by halving `scale`, leaving LoRA parameters and `step_count` untouched on overflow steps, and doubling `scale` after `growth_interval` consecutive clean updates.

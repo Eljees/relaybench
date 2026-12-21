@@ -1,0 +1,363 @@
+"""Unified CLI for Tbench RelayBench (`relaybench` / `tbench-relay`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .eval import run_evaluation
+from .handoff import DEFAULT_HANDOFF_MAX_BYTES, HANDOFF_TEMPLATE, audit_handoff
+from .magrpo import export_magrpo_jsonl
+from .models import MODEL_REGISTRY
+from .report import (
+    build_comparison,
+    load_demo_handoff,
+    load_run_source,
+    render_comparison_html,
+    render_comparison_markdown,
+)
+from .route import plan_budgeted_route
+from .scaffold import scaffold_new_task
+from .suites import discover_suites, select_suites
+from .verify import verify_suites
+
+
+def _emit_output(text: str, out_path: str | None) -> None:
+    if out_path:
+        p = Path(out_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+        if not text.endswith("\n"):
+            sys.stdout.write("\n")
+
+
+def _render_handoff_terminal(path_label: str, result: dict[str, Any], *, explain: bool) -> str:
+    lines = [f"{path_label:<28}  {result['score']}/100  (static document quality)"]
+    lines.append("")
+    for chk in result.get("checks") or []:
+        mark = "OK  " if chk["ok"] else "FAIL"
+        lines.append(f"  [{mark}] {chk['label']}")
+    if explain and result.get("findings"):
+        lines.append("")
+        lines.append("  Findings:")
+        for f in result["findings"]:
+            lines.append(f"    {f['severity']:<5} {f['rule_id']}  {f['message']}")
+    lines.append("")
+    lines.append(f"  Note: {result['note']}")
+    return "\n".join(lines) + "\n"
+
+
+def _cmd_suites(args: argparse.Namespace) -> int:
+    suites = discover_suites(extra_dir=Path(args.dir) if args.dir else None)
+    if args.format == "json":
+        _emit_output(json.dumps({"suites": suites}, indent=2), args.out)
+        return 0
+    lines = [f"RELAYBENCH   {len(suites)} discovered suite(s)", ""]
+    for s in suites:
+        lines.append(
+            f"  {s['slug']:<38}  {s['stage_count']} stages  {s['topology']:<12}  [{s['visibility']}]"
+        )
+    _emit_output("\n".join(lines) + "\n", args.out)
+    return 0
+
+
+def _cmd_models(args: argparse.Namespace) -> int:
+    rows = [m.to_dict() for m in MODEL_REGISTRY if (not args.open_weights or m.weight_class == "open_weights")]
+    if args.format == "json":
+        _emit_output(json.dumps({"models": rows}, indent=2), args.out)
+        return 0
+    lines = [f"RELAYBENCH   {len(rows)} verified canonical model(s) (zero cross-version aliases)", ""]
+    for m in rows:
+        lines.append(
+            f"  {m['model_id']:<30}  {m['weight_class']:<12}  {m['capability_tier']:<10}  "
+            f"${m['input_usd_per_1m']:.2f}/${m['output_usd_per_1m']:.2f} per 1M"
+        )
+    _emit_output("\n".join(lines) + "\n", args.out)
+    return 0
+
+
+def _cmd_handoff(args: argparse.Namespace) -> int:
+    if args.handoff_cmd == "init":
+        target = Path(args.path)
+        if target.exists() and not args.force:
+            sys.stderr.write(f"error: {target} already exists (pass --force to overwrite).\n")
+            return 2
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(HANDOFF_TEMPLATE, encoding="utf-8")
+        sys.stdout.write(f"RELAYBENCH   Initialized {target}\n")
+        return 0
+
+    src = str(args.path)
+    if src == "demo:handoff":
+        text = load_demo_handoff()
+        label = "demo:handoff"
+    else:
+        p = Path(src)
+        text = p.read_text(encoding="utf-8") if p.is_file() else None
+        label = p.name
+
+    root = Path(args.root) if args.root else None
+    result = audit_handoff(text, root=root, max_bytes=args.max_bytes)
+
+    if args.format == "json":
+        _emit_output(json.dumps(result, indent=2), args.out)
+    elif args.format == "markdown":
+        md = [f"### `HANDOFF.md` Quality Report: **{result['score']}/100**", ""]
+        for chk in result.get("checks") or []:
+            md.append(f"- {'[x]' if chk['ok'] else '[ ]'} {chk['label']}")
+        if result.get("findings"):
+            md.append("")
+            for f in result["findings"]:
+                md.append(f"- **{f['severity']} `{f['rule_id']}`**: {f['message']}")
+        md.append(f"\n> {result['note']}")
+        _emit_output("\n".join(md) + "\n", args.out)
+    else:
+        _emit_output(_render_handoff_terminal(label, result, explain=bool(getattr(args, "explain", False) or args.handoff_cmd == "lint")), args.out)
+
+    min_score = getattr(args, "min_score", 0)
+    if not result["passed"] or result["score"] < min_score:
+        return 1
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    selectors = list(args.suite or [])
+    if not args.all and not selectors:
+        sys.stderr.write("error: specify `--suite <slug>` or `--all`.\n")
+        return 2
+    report = verify_suites(
+        selectors,
+        extra_dir=Path(args.dir) if args.dir else None,
+        static_only=bool(args.static),
+        sandbox=args.sandbox,
+    )
+    if args.format == "json":
+        _emit_output(json.dumps(report, indent=2), args.out)
+    else:
+        lines = [
+            f"RELAYBENCH   Suite verification ({report['passed_suites']}/{report['total_suites']} passed, mode={report['mode']}, sandbox={report['sandbox']})",
+            "",
+        ]
+        for r in report["results"]:
+            tag = "PASS" if r["passed"] else "FAIL"
+            lines.append(f"  [{tag}] {r['slug']}")
+            for pname, pval in r["phases"].items():
+                pmark = "ok" if pval["passed"] else "FAIL"
+                lines.append(f"         - {pname:<24} {pmark}")
+        _emit_output("\n".join(lines) + "\n", args.out)
+    return 0 if report["all_passed"] else 1
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    selectors = list(args.suite or [])
+    chain = [m.strip() for m in args.chain.split(",") if m.strip()] if args.chain else []
+    report = run_evaluation(
+        suite_selectors=selectors,
+        extra_dir=Path(args.dir) if args.dir else None,
+        driver=args.driver,
+        chain=chain,
+        trials=args.trials,
+        sandbox=args.sandbox,
+        topology=args.topology,
+        cli_template=args.cli_template,
+        api_base_url=args.api_base_url,
+    )
+    if args.out or args.format == "json":
+        _emit_output(json.dumps(report, indent=2), args.out)
+    if not args.out and args.format != "json":
+        ex = report["execution"]
+        ov = report["overall"]
+        lines = [
+            f"RELAYBENCH   Evaluation {report['run_id']}",
+            f"             Driver={ex['driver_actual']}  Sandbox={ex['worker_sandbox']}  Coverage={ex['coverage']}  Provenance={ex['provenance']}",
+            f"             Mean Partial Credit={ov['mean_partial_credit'] * 100:.1f}%  Pass@1={ov['pass_at_1_rate'] * 100:.1f}%  Leaderboard Eligible={ex['leaderboard_eligible']}",
+            "",
+        ]
+        for t in report["tasks"]:
+            lines.append(
+                f"  {t['slug']:<38}  mean={t['mean_partial_credit'] * 100:5.1f}%  pass@1={t['pass_at_1_rate'] * 100:5.1f}%  cost=${t['mean_cost_usd']:.4f}"
+            )
+        _emit_output("\n".join(lines) + "\n", None)
+    return 0
+
+
+def _cmd_route(args: argparse.Namespace) -> int:
+    selected = select_suites([args.suite], extra_dir=Path(args.dir) if args.dir else None)
+    models = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else []
+    plan = plan_budgeted_route(
+        selected[0],
+        budget_usd=args.budget_usd,
+        candidate_models=models,
+        open_weights_only=bool(args.open_weights),
+    )
+    if args.format == "json":
+        _emit_output(json.dumps(plan, indent=2), args.out)
+    else:
+        if not plan["feasible"]:
+            _emit_output(f"RELAYBENCH   INFEASIBLE: {plan['reason']}\n", args.out)
+        else:
+            lines = [
+                f"RELAYBENCH   C-A-F Route Plan for {plan['suite']} (budget=${plan['budget_usd']:.4f}, est=${plan['estimated_total_usd']:.4f})",
+                "",
+            ]
+            for lg in plan["legs"]:
+                lines.append(
+                    f"  {lg['stage_id']:<24}  {lg['model_id']:<28}  ({lg['weight_class']})  est=${lg['estimated_cost_usd']:.4f}"
+                )
+            lines.append("")
+            lines.append(f"  Note: {plan['estimation_note']}")
+            _emit_output("\n".join(lines) + "\n", args.out)
+    return 0 if plan["feasible"] else 1
+
+
+def _cmd_magrpo(args: argparse.Namespace) -> int:
+    report, _ = load_run_source(args.input)
+    res = export_magrpo_jsonl(report, Path(args.out), max_cost_usd=args.max_cost_usd)
+    sys.stdout.write(
+        f"RELAYBENCH   Exported {res['records_written']} JSONL rollout record(s) across {res['groups']} group(s) -> {res['out_path']}\n"
+    )
+    return 0
+
+
+def _cmd_new_task(args: argparse.Namespace) -> int:
+    created = scaffold_new_task(
+        args.slug,
+        out_root=Path(args.out_dir),
+        stages=args.stages,
+        domain=args.domain,
+    )
+    sys.stdout.write(f"RELAYBENCH   Scaffolded {args.stages}-stage task -> {created}\n")
+    sys.stdout.write(f"             Verify immediately: relaybench verify --suite \"{created}\"\n")
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    cand, _ = load_run_source(args.candidate)
+    base, _ = load_run_source(args.base) if args.base else (None, None)
+    comp = build_comparison(cand, base)
+    if args.format == "json":
+        text = json.dumps(comp, indent=2)
+    elif args.format == "html":
+        text = render_comparison_html(comp)
+    else:
+        text = render_comparison_markdown(comp)
+    _emit_output(text, args.out)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="relaybench",
+        description="Tbench RelayBench: multi-agent coding handoff benchmark, HANDOFF.md linter/scorer, compute router, and MAGRPO exporter.",
+    )
+    parser.add_argument("--version", action="version", version=f"tbench-relay {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_su = sub.add_parser("suites", help="List packaged public_reference or local suites.")
+    p_su.add_argument("--dir", help="Optional local suites directory.")
+    p_su.add_argument("--format", choices=["terminal", "json"], default="terminal")
+    p_su.add_argument("--out", help="Optional output file path.")
+    p_su.set_defaults(func=_cmd_suites)
+
+    p_mo = sub.add_parser("models", help="List canonical verified models (zero cross-version aliases).")
+    p_mo.add_argument("--open-weights", action="store_true", help="Filter to open-weight models only.")
+    p_mo.add_argument("--format", choices=["terminal", "json"], default="terminal")
+    p_mo.add_argument("--out", help="Optional output file path.")
+    p_mo.set_defaults(func=_cmd_models)
+
+    p_ho = sub.add_parser("handoff", help="Initialize, lint, or statically score HANDOFF.md.")
+    ho_sub = p_ho.add_subparsers(dest="handoff_cmd", required=True)
+
+    p_hi = ho_sub.add_parser("init", help="Write a structured HANDOFF.md template.")
+    p_hi.add_argument("path", nargs="?", default="HANDOFF.md")
+    p_hi.add_argument("--force", action="store_true")
+    p_hi.set_defaults(func=_cmd_handoff)
+
+    for sub_name in ("lint", "score"):
+        p_hs = ho_sub.add_parser(sub_name, help=f"{sub_name.title()} a HANDOFF.md file (or demo:handoff).")
+        p_hs.add_argument("path", nargs="?", default="HANDOFF.md")
+        p_hs.add_argument("--root", help="Repository root to verify backticked file paths on disk.")
+        p_hs.add_argument("--max-bytes", type=int, default=DEFAULT_HANDOFF_MAX_BYTES)
+        p_hs.add_argument("--min-score", type=int, default=0, help="Fail with exit 1 if score < min-score.")
+        p_hs.add_argument("--explain", action="store_true")
+        p_hs.add_argument("--format", choices=["terminal", "json", "markdown"], default="terminal")
+        p_hs.add_argument("--out", help="Optional output file path.")
+        p_hs.set_defaults(func=_cmd_handoff)
+
+    p_ve = sub.add_parser("verify", help="Run 9-phase deterministic verification on suites.")
+    p_ve.add_argument("--suite", action="append", help="Suite slug or local task folder (repeatable).")
+    p_ve.add_argument("--all", action="store_true", help="Verify all discovered suites.")
+    p_ve.add_argument("--dir", help="Optional local suites directory.")
+    p_ve.add_argument("--static", action="store_true", help="Run static manifest/structure checks only.")
+    p_ve.add_argument("--sandbox", choices=["local", "docker"], default="local")
+    p_ve.add_argument("--format", choices=["terminal", "json"], default="terminal")
+    p_ve.add_argument("--out", help="Optional output file path.")
+    p_ve.set_defaults(func=_cmd_verify)
+
+    p_ev = sub.add_parser("eval", help="Run honest multi-trial evaluation with provenance contract.")
+    p_ev.add_argument("--suite", action="append", help="Suite slug or local folder (defaults to all).")
+    p_ev.add_argument("--dir", help="Optional local suites directory.")
+    p_ev.add_argument("--driver", choices=["oracle", "nop", "openrouter", "cli"], default="oracle")
+    p_ev.add_argument("--chain", help="Comma-separated canonical model IDs per stage.")
+    p_ev.add_argument("--trials", type=int, default=1)
+    p_ev.add_argument("--sandbox", choices=["local", "docker"], default="local")
+    p_ev.add_argument("--topology", choices=["sequential", "swarm_worktree"], default="sequential")
+    p_ev.add_argument("--cli-template", help="Command template for --driver cli ({model}, {workspace}, {instruction}).")
+    p_ev.add_argument("--api-base-url", default="https://openrouter.ai/api/v1/chat/completions")
+    p_ev.add_argument("--format", choices=["terminal", "json"], default="terminal")
+    p_ev.add_argument("--out", help="Write evaluation JSON artifact.")
+    p_ev.set_defaults(func=_cmd_eval)
+
+    p_rt = sub.add_parser("route", help="Plan a strictly budget-bound C-A-F multi-stage model chain.")
+    p_rt.add_argument("--suite", required=True)
+    p_rt.add_argument("--budget-usd", type=float, required=True)
+    p_rt.add_argument("--models", help="Optional comma-separated candidate canonical models.")
+    p_rt.add_argument("--open-weights", action="store_true")
+    p_rt.add_argument("--dir", help="Optional local suites directory.")
+    p_rt.add_argument("--dry-run", action="store_true", help="Print plan without executing.")
+    p_rt.add_argument("--format", choices=["terminal", "json"], default="terminal")
+    p_rt.add_argument("--out", help="Optional output file path.")
+    p_rt.set_defaults(func=_cmd_route)
+
+    p_mg = sub.add_parser("magrpo-export", help="Export true newline-delimited JSONL MAGRPO group rollouts.")
+    p_mg.add_argument("--input", required=True, help="Evaluation JSON path (or demo:candidate).")
+    p_mg.add_argument("--out", required=True, help="Output .jsonl path.")
+    p_mg.add_argument("--max-cost-usd", type=float, default=1.0)
+    p_mg.set_defaults(func=_cmd_magrpo)
+
+    p_nt = sub.add_parser("new-task", help="Scaffold a complete runnable multi-stage RelayBench task.")
+    p_nt.add_argument("slug", help="Lowercase hyphenated task slug (e.g. billing-handoff).")
+    p_nt.add_argument("--stages", type=int, default=3)
+    p_nt.add_argument("--domain", default="Systems, Infrastructure & Security")
+    p_nt.add_argument("--out-dir", default=".")
+    p_nt.set_defaults(func=_cmd_new_task)
+
+    p_rp = sub.add_parser("report", help="Render before/after diff report in Markdown, HTML, or JSON.")
+    p_rp.add_argument("candidate", help="Candidate eval JSON path (or demo:candidate).")
+    p_rp.add_argument("--base", help="Optional baseline eval JSON path (or demo:base).")
+    p_rp.add_argument("--format", choices=["markdown", "html", "json"], default="markdown")
+    p_rp.add_argument("--out", help="Optional output file path.")
+    p_rp.set_defaults(func=_cmd_report)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except Exception as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

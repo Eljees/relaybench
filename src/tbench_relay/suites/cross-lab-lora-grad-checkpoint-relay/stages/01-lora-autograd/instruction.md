@@ -1,0 +1,1 @@
+Implement `LoRALinear(w0, a_mat, b_mat, alpha)` in `lora_autograd.py` computing `y = W0 @ x + (alpha / r) * B @ (A @ x)` and exact analytical `backward(x, grad_y)` returning `grad_a`, `grad_b`, `grad_x` with `grad_w0 = None` (frozen base).

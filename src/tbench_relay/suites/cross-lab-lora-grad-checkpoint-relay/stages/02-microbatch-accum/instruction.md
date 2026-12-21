@@ -1,0 +1,1 @@
+Implement `accumulate_token_weighted_grads(layer, microbatches, ignore_index=-100)` in `microbatch_accum.py` using cross-entropy loss normalized by the global count of valid (`target != ignore_index`) tokens across all microbatches.
