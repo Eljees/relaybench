@@ -31,6 +31,17 @@ Every contributed suite MUST satisfy all verification gates:
 5. Regrade determinism (`regrade_diff == 0.0`).
 6. Zero leaked tests, solutions, real secrets, or proprietary third-party code in `environment/workspace/`.
 
+## Submitting a Benchmark Run
+
+Package your evaluation artifact into a SHA-256 sealed leaderboard submission bundle and open a PR under `submissions/<org>-<target>/submission.json`:
+
+```bash
+relaybench submit-pack --org "Your Org" --target "Your Model Chain" --input run.json --out submissions/your-org-your-chain/submission.json
+relaybench verify-submission submissions/your-org-your-chain/submission.json
+```
+
+See [submissions/README.md](submissions/README.md) for full instructions.
+
 ## Pull Request Checklist
 
 - Pure Python 3.11+ stdlib in `src/tbench_relay/` (zero external runtime dependencies).

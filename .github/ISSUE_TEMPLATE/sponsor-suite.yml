@@ -1,0 +1,36 @@
+name: Sponsor a Domain Benchmark Suite
+description: Propose a sponsored multi-stage handoff suite or private held-out evaluation split
+title: "[Sponsor Suite]: "
+labels: ["sponsor", "enhancement"]
+body:
+  - type: input
+    id: org
+    attributes:
+      label: Organization & Role
+      placeholder: "e.g. Head of Post-Training / CTO at Acme"
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Work Email (or note if contacting numan@tbench.in directly)
+      placeholder: "name@company.com"
+    validations:
+      required: true
+  - type: textarea
+    id: domain
+    attributes:
+      label: Engineering Domain & Handoff Scenario
+      description: Describe the repository stack, multi-shift workflow (build -> requirement pivot -> incident recovery), and verification goals.
+    validations:
+      required: true
+  - type: dropdown
+    id: visibility
+    attributes:
+      label: Preferred Track
+      options:
+        - Co-authored public Apache-2.0 suite + public leaderboard track
+        - Private held-out suite split (zero training contamination)
+        - Both public reference suite + private held-out split
+    validations:
+      required: true

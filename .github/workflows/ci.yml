@@ -47,3 +47,13 @@ jobs:
           "$ISO_CLI" handoff score demo:handoff --explain
           "$ISO_CLI" verify --all
           "$ISO_CLI" report demo:candidate --base demo:base --format html --out /tmp/relay-diff.html
+          "$ISO_CLI" submit-pack --org "CI" --target "WheelCheck" --input demo:candidate --out /tmp/relay-sub.json
+          "$ISO_CLI" verify-submission /tmp/relay-sub.json
+      - name: Verify committed leaderboard submissions
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          for sub in submissions/**/submission.json; do
+            echo "Verifying $sub"
+            relaybench verify-submission "$sub"
+          done

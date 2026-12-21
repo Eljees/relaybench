@@ -89,6 +89,8 @@ relaybench verify --suite ledger-settlement-relay --sandbox docker
 | `relaybench magrpo-export --input run.json --out rollouts.jsonl` | Export true newline-delimited JSONL group-relative advantage trajectories |
 | `relaybench new-task my-relay --stages 3` | Scaffold a runnable multi-stage suite that passes `relaybench verify` out of the box |
 | `relaybench report candidate.json --base base.json --format html --out diff.html` | Render a self-contained HTML, Markdown, or JSON before/after comparison report |
+| `relaybench submit-pack --org <org> --target <name> --input run.json --out submission.json` | Seal an evaluation artifact into a leak-checked, SHA-256 leaderboard submission bundle (`relaybench.submission.v1`) |
+| `relaybench verify-submission <submission.json>` | Recompute suite/trial scores, check leak hygiene, and verify the submission SHA-256 seal |
 
 ---
 
@@ -124,8 +126,8 @@ jobs:
 - **Strictly binding compute budgets:** `relaybench route --budget-usd X` never silently clamps to a hidden minimum floor; infeasible budgets exit non-zero and report the exact minimum cost.
 - **Documentation:** See [docs/task-format.md](docs/task-format.md), [docs/scoring.md](docs/scoring.md), and [docs/provenance.md](docs/provenance.md).
 
-## Contributing & License
+## Leaderboard, Contributing & License
 
-Contributions of new multi-stage suites (`relaybench new-task`), handoff lint rules, and driver adapters are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+Submit a benchmark run via PR using `relaybench submit-pack` and `relaybench verify-submission` (see [submissions/README.md](submissions/README.md)) or request an official run via [GitHub Issues](https://github.com/Tbench-AI/relaybench/issues/new/choose). Contributions of new multi-stage suites (`relaybench new-task`), handoff lint rules, and driver adapters are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 Apache-2.0 - see [LICENSE](LICENSE) and [NOTICE](NOTICE). Hosted leaderboards & private held-out evaluations: [relay.tbench.in](https://relay.tbench.in).

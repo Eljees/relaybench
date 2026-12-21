@@ -23,6 +23,11 @@ from .report import (
 )
 from .route import plan_budgeted_route
 from .scaffold import scaffold_new_task
+from .submissions import (
+    build_submission_pack,
+    render_submission_markdown,
+    verify_submission_file,
+)
 from .suites import discover_suites, select_suites
 from .verify import verify_suites
 
@@ -252,6 +257,51 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_submit_pack(args: argparse.Namespace) -> int:
+    pack = build_submission_pack(
+        org=args.org,
+        target=args.target,
+        input_source=args.input,
+        weight_class=args.weight_class,
+        repo_url=args.repo_url or "",
+        notes=args.notes or "",
+    )
+    serialized = json.dumps(pack, indent=2, ensure_ascii=False) + "\n"
+    if args.out:
+        _emit_output(serialized, args.out)
+        m = pack["metrics"]
+        sys.stdout.write(
+            f"RELAYBENCH   Sealed submission `{pack['submission_id']}` -> {args.out} "
+            f"(Mean={m['mean_partial_credit'] * 100:.1f}%, Pass@1={m['pass_at_1_rate'] * 100:.1f}%, "
+            f"sha256={pack['submission_sha256'][:12]})\n"
+        )
+    else:
+        _emit_output(serialized, None)
+    return 0
+
+
+def _cmd_verify_submission(args: argparse.Namespace) -> int:
+    res = verify_submission_file(Path(args.path))
+    if args.format == "json":
+        _emit_output(json.dumps(res, indent=2, ensure_ascii=False) + "\n", args.out)
+    elif args.format == "markdown":
+        _emit_output(render_submission_markdown(res), args.out)
+    else:
+        s = res["summary"]
+        status = "VALID" if res["valid"] else "INVALID"
+        lines = [
+            f"RELAYBENCH   Submission verification: {status} ({s.get('submission_id', '-')})",
+            f"             Mean={float(s.get('mean_partial_credit', 0.0)) * 100:.1f}%  "
+            f"Pass@1={float(s.get('pass_at_1_rate', 0.0)) * 100:.1f}%  "
+            f"Cost=${float(s.get('mean_cost_usd', 0.0)):.4f}  "
+            f"Provenance={s.get('provenance', '-')}",
+        ]
+        for err in res["errors"]:
+            lines.append(f"             ERROR: {err}")
+        _emit_output("\n".join(lines) + "\n", args.out)
+    return 0 if res["valid"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="relaybench",
@@ -345,6 +395,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_rp.add_argument("--format", choices=["markdown", "html", "json"], default="markdown")
     p_rp.add_argument("--out", help="Optional output file path.")
     p_rp.set_defaults(func=_cmd_report)
+
+    p_sp = sub.add_parser("submit-pack", help="Seal an evaluation artifact into a SHA-256 leaderboard submission bundle.")
+    p_sp.add_argument("--org", required=True, help="Organization or contributor name.")
+    p_sp.add_argument("--target", required=True, help="Evaluated model chain, harness, or agent name.")
+    p_sp.add_argument("--input", required=True, help="Evaluation JSON path (or demo:candidate / demo:base).")
+    p_sp.add_argument("--weight-class", choices=["closed_api", "open_weights", "hybrid"], default="hybrid")
+    p_sp.add_argument("--repo-url", default="", help="Optional public repository or docs URL.")
+    p_sp.add_argument("--notes", default="", help="Optional short run notes.")
+    p_sp.add_argument("--out", help="Destination path (e.g. submissions/<slug>/submission.json).")
+    p_sp.set_defaults(func=_cmd_submit_pack)
+
+    p_vs = sub.add_parser("verify-submission", help="Verify schema, leak hygiene, metrics, and SHA-256 of a submission.")
+    p_vs.add_argument("path", help="Path to submission.json.")
+    p_vs.add_argument("--format", choices=["terminal", "json", "markdown"], default="terminal")
+    p_vs.add_argument("--out", help="Optional output file path.")
+    p_vs.set_defaults(func=_cmd_verify_submission)
 
     return parser
 

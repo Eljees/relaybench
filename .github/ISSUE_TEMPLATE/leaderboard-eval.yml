@@ -1,0 +1,43 @@
+name: Request Official Leaderboard Run
+description: Request an official multi-stage RelayBench evaluation on relay.tbench.in/leaderboard
+title: "[Leaderboard]: "
+labels: ["leaderboard", "triage"]
+body:
+  - type: input
+    id: org
+    attributes:
+      label: Organization / Team
+      placeholder: "e.g. Acme AI"
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target Model Chain, Open-Weight Checkpoint, or CLI Agent
+      placeholder: "e.g. deepseek/deepseek-v4.1 -> qwen/qwen3-coder (or claude-code / codex CLI)"
+    validations:
+      required: true
+  - type: dropdown
+    id: weight_class
+    attributes:
+      label: Weight Class
+      options:
+        - Open-Weights (e.g. Qwen, DeepSeek, Llama, Devstral, Kimi, GLM, MiniMax)
+        - Hybrid (Frontier Architect -> Open-Weight Worker)
+        - Closed API / Frontier CLI
+    validations:
+      required: true
+  - type: input
+    id: repo_or_docs
+    attributes:
+      label: Model Card, CLI Repo, or Docs URL
+      placeholder: "https://github.com/..."
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Reproducibility & Setup Notes
+      description: Share canonical provider/model IDs, CLI flags, or link to a PR containing `submissions/<slug>/submission.json`.
+    validations:
+      required: false

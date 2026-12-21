@@ -1,1 +1,6 @@
 * @numanvalorent
+.github/ @numanvalorent
+submissions/ @numanvalorent
+src/tbench_relay/verify.py @numanvalorent
+src/tbench_relay/eval.py @numanvalorent
+src/tbench_relay/submissions.py @numanvalorent

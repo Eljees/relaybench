@@ -43,7 +43,7 @@ jobs:
         with:
           ref: main
 
-      - name: Inspect PR changed paths and fetch suite files only
+      - name: Inspect PR changed paths and fetch suite and submission files only
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -56,6 +56,7 @@ jobs:
           fi
           git fetch origin "pull/${PR_NUMBER}/head:pr-${PR_NUMBER}"
           git checkout "pr-${PR_NUMBER}" -- src/tbench_relay/suites/ || true
+          git checkout "pr-${PR_NUMBER}" -- submissions/ || true
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -74,6 +75,20 @@ jobs:
         run: |
           relaybench verify --all --sandbox docker
 
+      - name: Verify PR leaderboard submissions (if any)
+        run: |
+          : > /tmp/submission_report.md
+          while IFS= read -r changed; do
+            case "$changed" in
+              submissions/*/submission.json)
+                if [ -f "$changed" ]; then
+                  relaybench verify-submission "$changed" --format markdown >> /tmp/submission_report.md
+                  printf "\n" >> /tmp/submission_report.md
+                fi
+                ;;
+            esac
+          done < /tmp/changed_files.txt
+
       - name: Post summary comment on PR
         if: always()
         env:
@@ -81,4 +96,11 @@ jobs:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           JOB_STATUS: ${{ job.status }}
         run: |
-          gh pr comment "$PR_NUMBER" --body "Maintainer-gated isolated Docker 9-phase verification finished with status: **${JOB_STATUS}** (trusted base harness, \`--network none\` containers)."
+          {
+            echo "Maintainer-gated isolated Docker 9-phase verification finished with status: **${JOB_STATUS}** (trusted base harness, \`--network none\` containers)."
+            if [ -s /tmp/submission_report.md ]; then
+              echo ""
+              cat /tmp/submission_report.md
+            fi
+          } > /tmp/pr_comment.md
+          gh pr comment "$PR_NUMBER" --body-file /tmp/pr_comment.md
