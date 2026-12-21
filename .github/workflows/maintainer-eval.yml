@@ -1,0 +1,84 @@
+name: Maintainer-Gated Full Verifier
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to verify with trusted base harness"
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  authorize-and-verify:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       startsWith(github.event.comment.body, '/run-verifier'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: verifier-secrets
+    steps:
+      - name: Resolve PR number
+        id: pr
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUM: ${{ github.event.issue.number }}
+          INPUT_NUM: ${{ inputs.pr_number }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "number=$INPUT_NUM" >> "$GITHUB_OUTPUT"
+          else
+            echo "number=$ISSUE_NUM" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout trusted base verifier (never fork workflows)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Inspect PR changed paths and fetch suite files only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          gh pr diff "$PR_NUMBER" --name-only > /tmp/changed_files.txt
+          cat /tmp/changed_files.txt
+          if grep -E '^\.github/' /tmp/changed_files.txt; then
+            echo "Refusing privileged run on PR that modifies .github/ workflows."
+            exit 1
+          fi
+          git fetch origin "pull/${PR_NUMBER}/head:pr-${PR_NUMBER}"
+          git checkout "pr-${PR_NUMBER}" -- src/tbench_relay/suites/ || true
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build isolated --network none Docker worker and grader images
+        run: |
+          pip install --upgrade pip
+          pip install --no-deps .
+          docker build -f docker/worker.Dockerfile -t tbench-relay-worker:0.2 .
+          docker build -f docker/grader.Dockerfile -t tbench-relay-grader:0.2 .
+
+      - name: Run full 9-phase verification inside isolated Docker (--network none)
+        # Note: API/verifier secrets stay strictly outside the untrusted container boundary.
+        run: |
+          relaybench verify --all --sandbox docker
+
+      - name: Post summary comment on PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Maintainer-gated isolated Docker 9-phase verification finished with status: **${JOB_STATUS}** (trusted base harness, \`--network none\` containers)."
